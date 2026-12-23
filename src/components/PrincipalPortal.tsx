@@ -3,8 +3,10 @@ import {
   Bell,
   Building2,
   Check,
+  CreditCard,
   ClipboardCheck,
   GraduationCap,
+  KeyRound,
   LayoutDashboard,
   Plus,
   Search,
@@ -13,7 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { COLLEGE_INFO, DEPARTMENTS } from '../data/collegeData';
-import { calculateAttendancePercentage } from '../store/useErpStore';
+import { calculateAttendancePercentage, ErpStore } from '../store/useErpStore';
 import {
   ErpState,
   NoticeAudience,
@@ -22,18 +24,15 @@ import {
   UserAccount,
 } from '../types/erp';
 import { ErpShell, NavItem } from './ErpShell';
+import { FeesPanel } from './FeesPanel';
 
 interface PrincipalPortalProps {
   user: UserAccount;
   state: ErpState;
   onLogout: () => void;
   onViewPublicSite: () => void;
-  onResetDemo: () => void;
-  onAddUser: (u: Omit<UserAccount, 'id'>) => UserAccount;
-  onRemoveUser: (id: string) => void;
-  onPublishNotice: (n: Omit<NoticeItem, 'id' | 'date'>) => void;
-  onDeleteNotice: (id: string) => void;
-  onReviewRequest: (id: string, status: RequestStatus, reviewedBy: string, remarks?: string) => void;
+  onChangePassword: () => void;
+  store: ErpStore;
 }
 
 export function PrincipalPortal({
@@ -41,12 +40,8 @@ export function PrincipalPortal({
   state,
   onLogout,
   onViewPublicSite,
-  onResetDemo,
-  onAddUser,
-  onRemoveUser,
-  onPublishNotice,
-  onDeleteNotice,
-  onReviewRequest,
+  onChangePassword,
+  store,
 }: PrincipalPortalProps) {
   const [activeTab, setActiveTab] = useState('overview');
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -64,7 +59,13 @@ export function PrincipalPortal({
   const [newCode, setNewCode] = useState('');
   const [newDept, setNewDept] = useState(DEPARTMENTS[0].name);
   const [newProgram, setNewProgram] = useState('B.Sc. Computer Science');
+  const [newSemester, setNewSemester] = useState(1);
   const [newTitle, setNewTitle] = useState('Assistant Professor');
+  const [saving, setSaving] = useState(false);
+  const [issued, setIssued] = useState<{ name: string; email: string; password: string } | null>(null);
+
+  const departmentPrograms = DEPARTMENTS.find((d) => d.name === newDept)?.programs ?? [];
+  const chosenProgram = departmentPrograms.includes(newProgram) ? newProgram : departmentPrograms[0] ?? '';
 
   // Notice Form
   const [noticeTitle, setNoticeTitle] = useState('');
@@ -120,44 +121,59 @@ export function PrincipalPortal({
     setTimeout(() => setFeedback(null), 3500);
   };
 
-  const handleCreateUser = (e: FormEvent) => {
+  const handleCreateUser = async (e: FormEvent) => {
     e.preventDefault();
-    if (!showAddUser || !newName.trim() || !newEmail.trim() || !newCode.trim()) return;
-    onAddUser({
+    if (saving || !showAddUser || !newName.trim() || !newEmail.trim() || !newCode.trim()) return;
+    setSaving(true);
+    const name = newName.trim();
+    const email = newEmail.trim().toLowerCase();
+    const password = await store.addUser({
       role: showAddUser,
-      name: newName.trim(),
-      email: newEmail.trim().toLowerCase(),
-      code: newCode.trim().toUpperCase(),
-      password: showAddUser === 'trainer' ? 'trainer2026' : 'student2026',
+      name,
+      email,
+      code: newCode.trim(),
       department: newDept,
-      title: showAddUser === 'trainer' ? newTitle.trim() || 'Faculty & Trainer' : 'Undergraduate Scholar',
-      program: showAddUser === 'student' ? newProgram : undefined,
-      semester: showAddUser === 'student' ? 4 : undefined,
-      mentorId: showAddUser === 'student' ? trainers[0]?.id : undefined,
+      title: showAddUser === 'trainer' ? newTitle.trim() : undefined,
+      program: showAddUser === 'student' ? chosenProgram : undefined,
+      semester: showAddUser === 'student' ? newSemester : undefined,
     });
-    flash(
-      `Added ${showAddUser === 'trainer' ? 'Trainer' : 'Student'} "${newName.trim()}" (default password: ${
-        showAddUser === 'trainer' ? 'trainer2026' : 'student2026'
-      }).`
-    );
+    setSaving(false);
+    if (!password) return;
+    setIssued({ name, email, password });
     setNewName('');
     setNewEmail('');
     setNewCode('');
     setShowAddUser(null);
   };
 
-  const handlePublishNotice = (e: FormEvent) => {
+  const handleResetPassword = async (u: UserAccount) => {
+    if (!window.confirm(`Reset the password for ${u.name}? Their current password will stop working.`)) return;
+    const password = await store.resetPassword(u.id);
+    if (password) setIssued({ name: u.name, email: u.email, password });
+  };
+
+  const handleRemoveUser = async (u: UserAccount) => {
+    if (!window.confirm(`Remove access for ${u.name}? Their academic records are kept.`)) return;
+    if (await store.removeUser(u.id)) flash(`Removed access for ${u.name}.`);
+  };
+
+  const review = async (id: string, status: RequestStatus, remarks: string, message: string) => {
+    if (await store.reviewRequest(id, status, remarks)) flash(message);
+  };
+
+  const handlePublishNotice = async (e: FormEvent) => {
     e.preventDefault();
-    if (!noticeTitle.trim() || !noticeContent.trim()) return;
-    onPublishNotice({
+    if (saving || !noticeTitle.trim() || !noticeContent.trim()) return;
+    setSaving(true);
+    const ok = await store.publishNotice({
       title: noticeTitle.trim(),
       category: noticeCategory,
       audience: noticeAudience,
       content: noticeContent.trim(),
-      authorName: user.name,
-      authorRole: 'principal',
       pinned: noticePinned,
     });
+    setSaving(false);
+    if (!ok) return;
     setNoticeTitle('');
     setNoticeContent('');
     setNoticePinned(false);
@@ -169,6 +185,7 @@ export function PrincipalPortal({
     { id: 'approvals', label: 'Approvals Queue', icon: <ClipboardCheck className="h-4 w-4" />, badgeCount: pendingRequests.length },
     { id: 'students', label: 'Students', icon: <GraduationCap className="h-4 w-4" /> },
     { id: 'trainers', label: 'Faculty & Trainers', icon: <Users className="h-4 w-4" /> },
+    { id: 'fees', label: 'Fees', icon: <CreditCard className="h-4 w-4" /> },
     { id: 'departments', label: 'Departments', icon: <Building2 className="h-4 w-4" /> },
     { id: 'notices', label: 'Circulars & Notices', icon: <Bell className="h-4 w-4" /> },
   ];
@@ -182,7 +199,7 @@ export function PrincipalPortal({
       );
       const attPct = deptRecords.length
         ? calculateAttendancePercentage(deptRecords).percentage
-        : 84; // Representative historical baseline for departments not in CS demo batch
+        : null;
       return {
         ...dept,
         sharePct: Math.round((dept.studentCount / totalIntake) * 100),
@@ -200,7 +217,7 @@ export function PrincipalPortal({
       onSelectTab={setActiveTab}
       onLogout={onLogout}
       onViewPublicSite={onViewPublicSite}
-      onResetDemo={onResetDemo}
+      onChangePassword={onChangePassword}
       headerAction={
         <button
           type="button"
@@ -249,7 +266,7 @@ export function PrincipalPortal({
                 2,434
               </div>
               <div className="mt-1 text-xs text-slate-500">
-                {students.length} active in live demo cohort
+                {students.length} with ERP accounts
               </div>
             </div>
             <div className="bg-white border border-slate-200 rounded-lg p-5">
@@ -301,15 +318,15 @@ export function PrincipalPortal({
                     <div className="flex items-center justify-between text-xs mb-1.5">
                       <span className="font-medium text-slate-800 truncate pr-3">{d.name}</span>
                       <span className="font-mono text-slate-600 tabular-nums shrink-0">
-                        {d.attPct}% · {d.studentCount} students
+                        {d.attPct === null ? 'No data yet' : `${d.attPct}%`} · {d.studentCount} students
                       </span>
                     </div>
                     <div className="h-2 w-full bg-slate-100 rounded-sm overflow-hidden">
                       <div
                         className={`h-full rounded-sm ${
-                          d.attPct >= 75 ? 'bg-[#1B365D]' : 'bg-[#8B1E24]'
+                          (d.attPct ?? 0) >= 75 ? 'bg-[#1B365D]' : 'bg-[#8B1E24]'
                         }`}
-                        style={{ width: `${Math.min(100, d.attPct)}%` }}
+                        style={{ width: `${Math.min(100, d.attPct ?? 0)}%` }}
                       />
                     </div>
                   </div>
@@ -347,8 +364,7 @@ export function PrincipalPortal({
                         <button
                           type="button"
                           onClick={() => {
-                            onReviewRequest(req.id, 'approved', user.name, 'Approved by Principal.');
-                            flash(`Approved: ${req.subject}`);
+                            void review(req.id, 'approved', 'Approved by Principal.', `Approved: ${req.subject}`);
                           }}
                           className="px-2.5 py-1 text-xs font-medium text-[#14532D] bg-[#F2F8F4] border border-[#166534]/30 hover:bg-[#E2F0E6] rounded cursor-pointer"
                         >
@@ -357,8 +373,7 @@ export function PrincipalPortal({
                         <button
                           type="button"
                           onClick={() => {
-                            onReviewRequest(req.id, 'rejected', user.name, 'Please meet the office for clarification.');
-                            flash(`Rejected: ${req.subject}`);
+                            void review(req.id, 'rejected', 'Please meet the office for clarification.', `Rejected: ${req.subject}`);
                           }}
                           className="px-2.5 py-1 text-xs font-medium text-[#8B1E24] bg-[#FDF3F3] border border-[#8B1E24]/30 hover:bg-[#F9E3E3] rounded cursor-pointer"
                         >
@@ -452,8 +467,7 @@ export function PrincipalPortal({
                         <button
                           type="button"
                           onClick={() => {
-                            onReviewRequest(req.id, 'approved', user.name, remarkDrafts[req.id] || 'Approved by Principal.');
-                            flash(`Approved request from ${req.applicantName}.`);
+                            void review(req.id, 'approved', remarkDrafts[req.id] || 'Approved by Principal.', `Approved request from ${req.applicantName}.`);
                           }}
                           className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-[#166534] hover:bg-[#14532D] rounded-md cursor-pointer"
                         >
@@ -463,8 +477,7 @@ export function PrincipalPortal({
                         <button
                           type="button"
                           onClick={() => {
-                            onReviewRequest(req.id, 'rejected', user.name, remarkDrafts[req.id] || 'Declined.');
-                            flash(`Rejected request from ${req.applicantName}.`);
+                            void review(req.id, 'rejected', remarkDrafts[req.id] || 'Declined.', `Rejected request from ${req.applicantName}.`);
                           }}
                           className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#8B1E24] border border-[#8B1E24]/40 hover:bg-[#FDF3F3] rounded-md cursor-pointer"
                         >
@@ -578,12 +591,20 @@ export function PrincipalPortal({
                           <span className="text-[#166534]">Cleared</span>
                         )}
                       </td>
-                      <td className="py-3 px-4 text-right">
+                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => void handleResetPassword(s)}
+                          aria-label={`Reset password for ${s.name}`}
+                          title="Reset password"
+                          className="p-1.5 text-slate-400 hover:text-[#1B365D] cursor-pointer"
+                        >
+                          <KeyRound className="h-4 w-4" />
+                        </button>
                         <button
                           type="button"
                           onClick={() => {
-                            onRemoveUser(s.id);
-                            flash(`Removed student ${s.name}.`);
+                            void handleRemoveUser(s);
                           }}
                           aria-label={`Remove ${s.name}`}
                           className="p-1.5 text-slate-400 hover:text-[#8B1E24] cursor-pointer"
@@ -650,11 +671,19 @@ export function PrincipalPortal({
                         {jkcCount} cohorts
                       </span>
                     </div>
+                        <button
+                          type="button"
+                          onClick={() => void handleResetPassword(t)}
+                          aria-label={`Reset password for ${t.name}`}
+                          title="Reset password"
+                          className="p-1.5 text-slate-400 hover:text-[#1B365D] cursor-pointer"
+                        >
+                          <KeyRound className="h-4 w-4" />
+                        </button>
                     <button
                       type="button"
                       onClick={() => {
-                        onRemoveUser(t.id);
-                        flash(`Removed trainer ${t.name}.`);
+                        void handleRemoveUser(t);
                       }}
                       className="p-1.5 text-slate-400 hover:text-[#8B1E24] cursor-pointer"
                       aria-label={`Remove ${t.name}`}
@@ -668,6 +697,49 @@ export function PrincipalPortal({
           </div>
         </div>
       )}
+
+      {/* COURSE ALLOCATION */}
+      {activeTab === 'trainers' && (
+        <div className="mt-8 bg-white border border-slate-200 rounded-lg">
+          <div className="px-6 py-4 border-b border-slate-200">
+            <h3 className="text-base font-semibold text-slate-900">Course Allocation</h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Only the assigned trainer can mark attendance, marks and assignments for a course.
+            </p>
+          </div>
+          <div className="divide-y divide-slate-200">
+            {state.subjects.map((subject) => (
+              <div key={subject.id} className="px-6 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="text-sm text-slate-900">
+                  <span className="font-mono text-xs text-[#1B365D] mr-2">{subject.code}</span>
+                  {subject.title}
+                  <span className="block text-xs text-slate-500">
+                    {subject.program} · Semester {subject.semester}
+                  </span>
+                </div>
+                <select
+                  value={subject.trainerId}
+                  aria-label={`Trainer for ${subject.title}`}
+                  onChange={async (e) => {
+                    if (await store.assignTrainer(subject.id, e.target.value)) flash(`Updated trainer for ${subject.code}.`);
+                  }}
+                  className="px-3 py-2 text-sm bg-white border border-slate-300 rounded-md"
+                >
+                  <option value="">To be assigned</option>
+                  {trainers.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* FEES */}
+      {activeTab === 'fees' && <FeesPanel students={students} fees={state.fees} store={store} onDone={flash} />}
 
       {/* DEPARTMENTS */}
       {activeTab === 'departments' && (
@@ -803,9 +875,9 @@ export function PrincipalPortal({
                 </div>
                 <button
                   type="button"
-                  onClick={() => {
-                    onDeleteNotice(n.id);
-                    flash('Circular deleted.');
+                  onClick={async () => {
+                    if (!window.confirm(`Delete the circular "${n.title}"?`)) return;
+                    if (await store.deleteNotice(n.id)) flash('Circular deleted.');
                   }}
                   aria-label="Delete circular"
                   className="p-1.5 text-slate-400 hover:text-[#8B1E24] cursor-pointer shrink-0"
@@ -898,21 +970,38 @@ export function PrincipalPortal({
               </div>
             ) : (
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Program</label>
-                <input
-                  type="text"
-                  value={newProgram}
+                <label htmlFor="new-program" className="block text-xs font-medium text-slate-700 mb-1">Program</label>
+                <select
+                  id="new-program"
+                  value={chosenProgram}
                   onChange={(e) => setNewProgram(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
+                >
+                  {departmentPrograms.map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                </select>
+                <label htmlFor="new-semester" className="block text-xs font-medium text-slate-700 mt-3 mb-1">Semester</label>
+                <input
+                  id="new-semester"
+                  type="number"
+                  min={1}
+                  max={10}
+                  required
+                  value={newSemester}
+                  onChange={(e) => setNewSemester(Number(e.target.value))}
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
                 />
               </div>
             )}
             <p className="text-xs text-slate-500">
-              Prototype password assigned automatically:{' '}
-              <span className="font-mono text-slate-800">
-                {showAddUser === 'trainer' ? 'trainer2026' : 'student2026'}
-              </span>
+              A temporary password is shown once after saving. They choose their own at first sign-in.
             </p>
+            {store.error && (
+              <p role="alert" className="text-xs text-[#8B1E24]">{store.error}</p>
+            )}
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
@@ -923,12 +1012,38 @@ export function PrincipalPortal({
               </button>
               <button
                 type="submit"
+                disabled={saving}
                 className="px-4 py-2 text-xs font-medium text-white bg-[#1B365D] hover:bg-[#0F2342] rounded-md cursor-pointer"
               >
-                Save Account
+                {saving ? 'Saving…' : 'Save Account'}
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* TEMPORARY PASSWORD, SHOWN ONCE */}
+      {issued && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4" role="dialog" aria-modal="true" aria-labelledby="issued-heading">
+          <div className="w-full max-w-md bg-white border border-slate-200 rounded-lg p-6 space-y-4">
+            <h3 id="issued-heading" className="font-serif text-xl font-semibold text-slate-900">
+              Login ready for {issued.name}
+            </h3>
+            <p className="text-sm text-slate-600">
+              Give these to them privately. This password will not be shown again.
+            </p>
+            <dl className="p-4 bg-[#F8F9FB] border border-slate-200 rounded-md text-sm space-y-1">
+              <div>Email: <span className="font-mono">{issued.email}</span></div>
+              <div>Temporary password: <span className="font-mono font-semibold" data-testid="issued-password">{issued.password}</span></div>
+            </dl>
+            <button
+              type="button"
+              onClick={() => setIssued(null)}
+              className="w-full py-2.5 text-sm font-medium text-white bg-[#1B365D] hover:bg-[#0F2342] rounded-md cursor-pointer"
+            >
+              I have noted it
+            </button>
+          </div>
         </div>
       )}
     </ErpShell>

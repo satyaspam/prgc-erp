@@ -9,9 +9,8 @@ import {
   FileSpreadsheet,
   LayoutDashboard,
 } from 'lucide-react';
-import { calculateGrade } from '../store/useErpStore';
+import { calculateGrade, ErpStore } from '../store/useErpStore';
 import {
-  AssignmentItem,
   AttendanceStatus,
   ErpState,
   JkcSession,
@@ -25,22 +24,8 @@ interface TrainerPortalProps {
   state: ErpState;
   onLogout: () => void;
   onViewPublicSite: () => void;
-  onResetDemo: () => void;
-  onSaveAttendance: (
-    subjectId: string,
-    date: string,
-    entries: Record<string, AttendanceStatus>,
-    markedBy: string
-  ) => void;
-  onUpsertMark: (
-    subjectId: string,
-    studentId: string,
-    patch: Pick<MarkEntry, 'mid1' | 'mid2' | 'assignment' | 'practical' | 'externalEst'>,
-    updatedBy: string
-  ) => void;
-  onCreateAssignment: (item: Omit<AssignmentItem, 'id' | 'createdAt' | 'submittedByIds'>) => void;
-  onCreateJkcSession: (session: Omit<JkcSession, 'id' | 'registeredIds' | 'completed'>) => void;
-  onToggleJkcCompleted: (id: string) => void;
+  onChangePassword: () => void;
+  store: ErpStore;
 }
 
 export function TrainerPortal({
@@ -48,12 +33,8 @@ export function TrainerPortal({
   state,
   onLogout,
   onViewPublicSite,
-  onResetDemo,
-  onSaveAttendance,
-  onUpsertMark,
-  onCreateAssignment,
-  onCreateJkcSession,
-  onToggleJkcCompleted,
+  onChangePassword,
+  store,
 }: TrainerPortalProps) {
   const [activeTab, setActiveTab] = useState('overview');
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -62,39 +43,52 @@ export function TrainerPortal({
     () => state.subjects.filter((s) => s.trainerId === user.id),
     [state.subjects, user.id]
   );
-  const effectiveSubjects = mySubjects.length > 0 ? mySubjects : state.subjects;
 
   const students = useMemo(() => state.users.filter((u) => u.role === 'student'), [state.users]);
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+
+  // A course's class list: students in the same program and semester.
+  const rosterFor = (subjectId: string) => {
+    const subject = mySubjects.find((s) => s.id === subjectId);
+    if (!subject) return [];
+    return students.filter((s) => s.program === subject.program && s.semester === subject.semester);
+  };
 
   // Attendance state
-  const [attSubjectId, setAttSubjectId] = useState(effectiveSubjects[0]?.id ?? '');
-  const [attDate, setAttDate] = useState('2026-12-22');
+  const [attSubjectIdChoice, setAttSubjectId] = useState('');
+  const attSubjectId = mySubjects.some((s) => s.id === attSubjectIdChoice) ? attSubjectIdChoice : mySubjects[0]?.id ?? '';
+  const [attDate, setAttDate] = useState(today);
   const [attDraft, setAttDraft] = useState<Record<string, AttendanceStatus>>({});
+
+  const attRoster = useMemo(() => rosterFor(attSubjectId), [attSubjectId, students, mySubjects]);
 
   useEffect(() => {
     const draft: Record<string, AttendanceStatus> = {};
-    students.forEach((s) => {
+    attRoster.forEach((s) => {
       const existing = state.attendance.find(
         (r) => r.subjectId === attSubjectId && r.date === attDate && r.studentId === s.id
       );
       draft[s.id] = existing?.status ?? 'present';
     });
     setAttDraft(draft);
-  }, [attSubjectId, attDate, students, state.attendance]);
+  }, [attSubjectId, attDate, attRoster, state.attendance]);
 
   // Marks state
-  const [markSubjectId, setMarkSubjectId] = useState(effectiveSubjects[0]?.id ?? '');
+  const [markSubjectIdChoice, setMarkSubjectId] = useState('');
+  const markSubjectId = mySubjects.some((s) => s.id === markSubjectIdChoice) ? markSubjectIdChoice : mySubjects[0]?.id ?? '';
+  const markRoster = rosterFor(markSubjectId);
 
   // Assignment form
-  const [asgSubjectId, setAsgSubjectId] = useState(effectiveSubjects[0]?.id ?? '');
+  const [asgSubjectIdChoice, setAsgSubjectId] = useState('');
+  const asgSubjectId = mySubjects.some((s) => s.id === asgSubjectIdChoice) ? asgSubjectIdChoice : mySubjects[0]?.id ?? '';
   const [asgTitle, setAsgTitle] = useState('');
-  const [asgDue, setAsgDue] = useState('2027-01-08');
+  const [asgDue, setAsgDue] = useState(today);
   const [asgDesc, setAsgDesc] = useState('');
 
   // JKC Session form
   const [jkcTitle, setJkcTitle] = useState('');
   const [jkcTrack, setJkcTrack] = useState<JkcSession['track']>('Technical & Coding');
-  const [jkcDate, setJkcDate] = useState('2027-01-06');
+  const [jkcDate, setJkcDate] = useState(today);
   const [jkcTime, setJkcTime] = useState('02:00 PM – 04:00 PM');
   const [jkcVenue, setJkcVenue] = useState('JKC Digital Lab 1');
   const [jkcCap, setJkcCap] = useState(60);
@@ -114,14 +108,19 @@ export function TrainerPortal({
     [state.timetable, user.id]
   );
 
+  const myAssignments = useMemo(
+    () => state.assignments.filter((a) => mySubjects.some((s) => s.id === a.subjectId)),
+    [state.assignments, mySubjects]
+  );
+
   const myJkcSessions = useMemo(
-    () => state.jkcSessions.filter((j) => j.trainerId === user.id || state.jkcSessions.length > 0),
+    () => state.jkcSessions.filter((j) => j.trainerId === user.id),
     [state.jkcSessions, user.id]
   );
 
-  const handleSaveAttendance = () => {
-    if (!attSubjectId) return;
-    onSaveAttendance(attSubjectId, attDate, attDraft, user.id);
+  const handleSaveAttendance = async () => {
+    if (!attSubjectId || attRoster.length === 0) return;
+    if (!(await store.saveAttendanceBatch(attSubjectId, attDate, attDraft))) return;
     const subj = state.subjects.find((s) => s.id === attSubjectId);
     flash(`Saved attendance for ${subj?.code ?? 'course'} on ${attDate}. Student portals updated.`);
   };
@@ -138,7 +137,7 @@ export function TrainerPortal({
       mid2: 0,
       assignment: 0,
       practical: 0,
-      externalEst: 38,
+      externalEst: 0,
     };
     const bounds: Record<typeof field, number> = {
       mid1: 20,
@@ -147,7 +146,7 @@ export function TrainerPortal({
       practical: 50,
     };
     const clamped = Math.max(0, Math.min(bounds[field], Number.isFinite(value) ? value : 0));
-    onUpsertMark(
+    store.upsertMark(
       markSubjectId,
       studentId,
       {
@@ -161,34 +160,33 @@ export function TrainerPortal({
     );
   };
 
-  const handleCreateAssignment = (e: FormEvent) => {
+  const handleCreateAssignment = async (e: FormEvent) => {
     e.preventDefault();
-    if (!asgTitle.trim() || !asgDesc.trim()) return;
-    onCreateAssignment({
+    if (!asgSubjectId || !asgTitle.trim() || !asgDesc.trim()) return;
+    const ok = await store.createAssignment({
       subjectId: asgSubjectId,
       title: asgTitle.trim(),
       description: asgDesc.trim(),
       dueDate: asgDue,
-      createdBy: user.id,
     });
+    if (!ok) return;
     setAsgTitle('');
     setAsgDesc('');
     flash('Assignment published to students.');
   };
 
-  const handleCreateJkc = (e: FormEvent) => {
+  const handleCreateJkc = async (e: FormEvent) => {
     e.preventDefault();
     if (!jkcTitle.trim()) return;
-    onCreateJkcSession({
+    const ok = await store.createJkcSession({
       title: jkcTitle.trim(),
       track: jkcTrack,
-      trainerId: user.id,
-      trainerName: user.name,
       date: jkcDate,
       time: jkcTime,
       venue: jkcVenue,
       capacity: Number(jkcCap) || 50,
     });
+    if (!ok) return;
     setJkcTitle('');
     flash('JKC training session scheduled.');
   };
@@ -212,7 +210,7 @@ export function TrainerPortal({
       onSelectTab={setActiveTab}
       onLogout={onLogout}
       onViewPublicSite={onViewPublicSite}
-      onResetDemo={onResetDemo}
+      onChangePassword={onChangePassword}
       headerAction={
         <button
           type="button"
@@ -251,7 +249,7 @@ export function TrainerPortal({
             <div className="bg-white border border-slate-200 rounded-lg p-5">
               <div className="text-xs text-slate-500">Assigned Subjects</div>
               <div className="mt-2 font-mono text-3xl font-semibold text-[#0F2342] tabular-nums">
-                {effectiveSubjects.length}
+                {mySubjects.length}
               </div>
               <div className="mt-1 text-xs text-slate-500">Semester IV (Autonomous)</div>
             </div>
@@ -265,14 +263,14 @@ export function TrainerPortal({
             <div className="bg-white border border-slate-200 rounded-lg p-5">
               <div className="text-xs text-slate-500">Open Assignments</div>
               <div className="mt-2 font-mono text-3xl font-semibold text-[#1B365D] tabular-nums">
-                {state.assignments.length}
+                {myAssignments.length}
               </div>
               <div className="mt-1 text-xs text-slate-500">Live submission tracking</div>
             </div>
             <div className="bg-white border border-slate-200 rounded-lg p-5">
               <div className="text-xs text-slate-500">JKC Skill Sessions</div>
               <div className="mt-2 font-mono text-3xl font-semibold text-[#166534] tabular-nums">
-                {state.jkcSessions.filter((j) => !j.completed).length}
+                {myJkcSessions.filter((j) => !j.completed).length}
               </div>
               <div className="mt-1 text-xs text-slate-500">Upcoming cohorts</div>
             </div>
@@ -282,7 +280,7 @@ export function TrainerPortal({
             <div className="lg:col-span-7 bg-white border border-slate-200 rounded-lg p-6">
               <h3 className="text-base font-semibold text-slate-900 mb-4">My Courses &amp; Labs</h3>
               <div className="divide-y divide-slate-200">
-                {effectiveSubjects.map((sub) => (
+                {mySubjects.map((sub) => (
                   <div key={sub.id} className="py-3.5 first:pt-0 last:pb-0 flex items-start justify-between gap-4">
                     <div>
                       <div className="font-mono text-xs text-[#1B365D]">{sub.code} · {sub.credits} Credits</div>
@@ -336,7 +334,7 @@ export function TrainerPortal({
                 type="button"
                 onClick={() => {
                   const allPresent: Record<string, AttendanceStatus> = {};
-                  students.forEach((s) => (allPresent[s.id] = 'present'));
+                  attRoster.forEach((s) => (allPresent[s.id] = 'present'));
                   setAttDraft(allPresent);
                 }}
                 className="px-3 py-2 text-xs font-medium text-slate-700 border border-slate-300 bg-white hover:bg-slate-50 rounded-md cursor-pointer"
@@ -361,7 +359,7 @@ export function TrainerPortal({
                 onChange={(e) => setAttSubjectId(e.target.value)}
                 className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md"
               >
-                {effectiveSubjects.map((s) => (
+                {mySubjects.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.code} — {s.title}
                   </option>
@@ -372,6 +370,7 @@ export function TrainerPortal({
               <label className="block text-xs font-medium text-slate-600 mb-1">Session Date</label>
               <input
                 type="date"
+                max={today}
                 value={attDate}
                 onChange={(e) => setAttDate(e.target.value)}
                 className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md font-mono"
@@ -390,7 +389,16 @@ export function TrainerPortal({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 text-sm">
-                {students.map((s) => {
+                {attRoster.length === 0 && (
+                  <tr>
+                    <td colSpan={8} className="py-6 px-4 text-center text-sm text-slate-500">
+                      {mySubjects.length === 0
+                        ? 'No courses are assigned to you yet. Please ask the Principal.'
+                        : 'No students are enrolled in this program and semester yet.'}
+                    </td>
+                  </tr>
+                )}
+                {attRoster.map((s) => {
                   const status = attDraft[s.id] ?? 'present';
                   return (
                     <tr key={s.id} className="hover:bg-slate-50/70">
@@ -446,7 +454,7 @@ export function TrainerPortal({
               aria-label="Select subject for internal marks"
               className="px-3 py-2 text-sm bg-white border border-slate-300 rounded-md self-start sm:self-auto"
             >
-              {effectiveSubjects.map((s) => (
+              {mySubjects.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.code} — {s.title}
                 </option>
@@ -469,7 +477,16 @@ export function TrainerPortal({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 text-sm">
-                {students.map((s) => {
+                {markRoster.length === 0 && (
+                  <tr>
+                    <td colSpan={8} className="py-6 px-4 text-center text-sm text-slate-500">
+                      {mySubjects.length === 0
+                        ? 'No courses are assigned to you yet. Please ask the Principal.'
+                        : 'No students are enrolled in this program and semester yet.'}
+                    </td>
+                  </tr>
+                )}
+                {markRoster.map((s) => {
                   const m = state.marks.find(
                     (row) => row.subjectId === markSubjectId && row.studentId === s.id
                   ) ?? { mid1: 0, mid2: 0, assignment: 0, practical: 0, externalEst: 0 };
@@ -546,7 +563,7 @@ export function TrainerPortal({
                 onChange={(e) => setAsgSubjectId(e.target.value)}
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
               >
-                {effectiveSubjects.map((s) => (
+                {mySubjects.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.code} — {s.title}
                   </option>
@@ -593,9 +610,9 @@ export function TrainerPortal({
 
           <div className="lg:col-span-7 bg-white border border-slate-200 rounded-lg divide-y divide-slate-200">
             <div className="px-6 py-4 bg-[#F8F9FB] border-b border-slate-200 text-xs font-medium text-slate-600">
-              Published Assignments ({state.assignments.length})
+              Published Assignments ({myAssignments.length})
             </div>
-            {state.assignments.map((a) => {
+            {myAssignments.map((a) => {
               const subj = state.subjects.find((s) => s.id === a.subjectId);
               return (
                 <div key={a.id} className="p-5">
@@ -606,7 +623,7 @@ export function TrainerPortal({
                   <h3 className="mt-1 text-sm font-semibold text-slate-900">{a.title}</h3>
                   <p className="mt-1 text-xs text-slate-600 leading-relaxed">{a.description}</p>
                   <div className="mt-3 text-xs text-slate-500 font-mono tabular-nums">
-                    Submissions: {a.submittedByIds.length} / {students.length} students
+                    Submissions: {a.submittedByIds.length} / {rosterFor(a.subjectId).length} students
                   </div>
                 </div>
               );
@@ -683,12 +700,12 @@ export function TrainerPortal({
                   </div>
                   <h3 className="mt-1 text-sm font-semibold text-slate-900">{j.title}</h3>
                   <div className="text-xs text-slate-600 mt-1 tabular-nums">
-                    Venue: {j.venue} · Registered: {j.registeredIds.length} / {j.capacity}
+                    Venue: {j.venue} · Registered: {j.registeredCount} / {j.capacity}
                   </div>
                 </div>
                 <button
                   type="button"
-                  onClick={() => onToggleJkcCompleted(j.id)}
+                  onClick={() => void store.toggleJkcCompleted(j.id, j.completed)}
                   className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border shrink-0 cursor-pointer ${
                     j.completed
                       ? 'text-[#166534] bg-[#F2F8F4] border-[#166534]/30'

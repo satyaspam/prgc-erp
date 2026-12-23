@@ -1,5 +1,5 @@
 import { ReactNode, useState } from 'react';
-import { Globe, LogOut, Menu, RotateCcw, X } from 'lucide-react';
+import { Globe, KeyRound, LogOut, Menu, X } from 'lucide-react';
 import { COLLEGE_INFO } from '../data/collegeData';
 import { UserAccount } from '../types/erp';
 
@@ -18,7 +18,7 @@ interface ErpShellProps {
   onSelectTab: (id: string) => void;
   onLogout: () => void;
   onViewPublicSite: () => void;
-  onResetDemo: () => void;
+  onChangePassword: () => void;
   headerAction?: ReactNode;
   children: ReactNode;
 }
@@ -31,7 +31,7 @@ export function ErpShell({
   onSelectTab,
   onLogout,
   onViewPublicSite,
-  onResetDemo,
+  onChangePassword,
   headerAction,
   children,
 }: ErpShellProps) {
@@ -130,11 +130,11 @@ export function ErpShell({
           </button>
           <button
             type="button"
-            onClick={onResetDemo}
+            onClick={onChangePassword}
             className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900 rounded-md transition-colors cursor-pointer"
           >
-            <RotateCcw className="h-4 w-4 shrink-0" />
-            <span>Reset Prototype Data</span>
+            <KeyRound className="h-4 w-4 shrink-0" />
+            <span>Change Password</span>
           </button>
           <button
             type="button"

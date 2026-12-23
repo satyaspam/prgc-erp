@@ -13,7 +13,6 @@ export interface UserAccount {
   code: string; // Roll No or Employee ID
   name: string;
   email: string;
-  password: string; // Prototype local credential
   role: UserRole;
   title: string;
   department: string;
@@ -21,6 +20,25 @@ export interface UserAccount {
   semester?: number;
   phone?: string;
   mentorId?: string;
+  mustChangePassword?: boolean;
+}
+
+export interface NewAccount {
+  role: 'student' | 'trainer';
+  name: string;
+  email: string;
+  code: string;
+  department: string;
+  title?: string;
+  program?: string;
+  semester?: number;
+}
+
+export interface NewFee {
+  semester: number;
+  category: string;
+  amount: number;
+  dueDate: string;
 }
 
 export interface DepartmentInfo {
@@ -103,7 +121,8 @@ export interface JkcSession {
   time: string;
   venue: string;
   capacity: number;
-  registeredIds: string[];
+  registeredIds: string[]; // students only see their own registration
+  registeredCount: number;
   completed: boolean;
 }
 

@@ -1,123 +1,82 @@
 import { useState } from 'react';
+import { ChangePassword } from './components/ChangePassword';
 import { LoginModal } from './components/LoginModal';
 import { PrincipalPortal } from './components/PrincipalPortal';
 import { PublicPortal } from './components/PublicPortal';
 import { StudentPortal } from './components/StudentPortal';
 import { TrainerPortal } from './components/TrainerPortal';
 import { useErpStore } from './store/useErpStore';
-import { UserRole } from './types/erp';
 
 export default function App() {
-  const {
-    state,
-    currentUser,
-    login,
-    logout,
-    resetDemoData,
-    addUser,
-    removeUser,
-    publishNotice,
-    deleteNotice,
-    saveAttendanceBatch,
-    upsertMark,
-    createAssignment,
-    toggleAssignmentSubmission,
-    createJkcSession,
-    toggleJkcRegistration,
-    toggleJkcCompleted,
-    submitRequest,
-    reviewRequest,
-    payFee,
-  } = useErpStore();
+  const store = useErpStore();
+  const { state, currentUser, loading, error } = store;
 
   const [viewPublicOverlay, setViewPublicOverlay] = useState(false);
   const [loginOpen, setLoginOpen] = useState(false);
-  const [loginRole, setLoginRole] = useState<UserRole | undefined>(undefined);
+  const [passwordOpen, setPasswordOpen] = useState(false);
 
-  const openLogin = (role?: UserRole) => {
-    setLoginRole(role);
-    setLoginOpen(true);
-  };
-
-  const handleLogin = (identifier: string, password: string) => {
-    const res = login(identifier, password);
-    if (res.ok) {
-      setViewPublicOverlay(false);
-    }
-    return res;
+  const handleLogin = async (email: string, password: string) => {
+    const failure = await store.login(email, password);
+    if (!failure) setViewPublicOverlay(false);
+    return failure;
   };
 
   const handleLogout = () => {
-    logout();
     setViewPublicOverlay(false);
+    setPasswordOpen(false);
+    void store.logout();
   };
 
-  const handleResetDemo = () => {
-    resetDemoData();
+  const portalProps = {
+    state,
+    store,
+    onLogout: handleLogout,
+    onViewPublicSite: () => setViewPublicOverlay(true),
+    onChangePassword: () => setPasswordOpen(true),
   };
-
-  const showPublic = !currentUser || viewPublicOverlay;
 
   return (
     <>
-      {showPublic ? (
+      {currentUser?.mustChangePassword ? (
+        <ChangePassword required onSave={store.changePassword} onClose={() => {}} onLogout={handleLogout} />
+      ) : !currentUser || viewPublicOverlay ? (
         <PublicPortal
           notices={state.notices}
-          onOpenLogin={(role) => {
-            if (currentUser && !role) {
-              setViewPublicOverlay(false);
-              return;
-            }
-            openLogin(role);
-          }}
+          onOpenLogin={() => (currentUser ? setViewPublicOverlay(false) : setLoginOpen(true))}
         />
       ) : currentUser.role === 'principal' ? (
-        <PrincipalPortal
-          user={currentUser}
-          state={state}
-          onLogout={handleLogout}
-          onViewPublicSite={() => setViewPublicOverlay(true)}
-          onResetDemo={handleResetDemo}
-          onAddUser={addUser}
-          onRemoveUser={removeUser}
-          onPublishNotice={publishNotice}
-          onDeleteNotice={deleteNotice}
-          onReviewRequest={reviewRequest}
-        />
+        <PrincipalPortal key={currentUser.id} user={currentUser} {...portalProps} />
       ) : currentUser.role === 'trainer' ? (
-        <TrainerPortal
-          user={currentUser}
-          state={state}
-          onLogout={handleLogout}
-          onViewPublicSite={() => setViewPublicOverlay(true)}
-          onResetDemo={handleResetDemo}
-          onSaveAttendance={saveAttendanceBatch}
-          onUpsertMark={upsertMark}
-          onCreateAssignment={createAssignment}
-          onCreateJkcSession={createJkcSession}
-          onToggleJkcCompleted={toggleJkcCompleted}
-        />
+        <TrainerPortal key={currentUser.id} user={currentUser} {...portalProps} />
       ) : (
-        <StudentPortal
-          user={currentUser}
-          state={state}
+        <StudentPortal key={currentUser.id} user={currentUser} {...portalProps} />
+      )}
+
+      {passwordOpen && currentUser && !currentUser.mustChangePassword && (
+        <ChangePassword
+          required={false}
+          onSave={store.changePassword}
+          onClose={() => setPasswordOpen(false)}
           onLogout={handleLogout}
-          onViewPublicSite={() => setViewPublicOverlay(true)}
-          onResetDemo={handleResetDemo}
-          onToggleAssignment={toggleAssignmentSubmission}
-          onToggleJkcReg={toggleJkcRegistration}
-          onPayFee={payFee}
-          onSubmitRequest={submitRequest}
         />
       )}
 
-      <LoginModal
-        key={loginOpen ? (loginRole ?? 'default') : 'closed'}
-        open={loginOpen}
-        initialRole={loginRole}
-        onClose={() => setLoginOpen(false)}
-        onLogin={handleLogin}
-      />
+      {loginOpen && <LoginModal onClose={() => setLoginOpen(false)} onLogin={handleLogin} />}
+
+      {loading && !currentUser && (
+        <div role="status" className="fixed bottom-4 left-4 z-50 px-4 py-2 text-xs text-white bg-[#1B365D] rounded-md">
+          Loading…
+        </div>
+      )}
+
+      {error && (
+        <div role="alert" className="fixed bottom-4 inset-x-4 z-50 mx-auto max-w-xl px-4 py-3 text-sm text-[#8B1E24] bg-[#FDF3F3] border border-[#8B1E24]/30 rounded-md flex justify-between gap-4">
+          <span>{error}</span>
+          <button type="button" onClick={store.dismissError} className="text-xs underline cursor-pointer">
+            Dismiss
+          </button>
+        </div>
+      )}
     </>
   );
 }

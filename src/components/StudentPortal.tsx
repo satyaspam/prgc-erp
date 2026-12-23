@@ -13,7 +13,7 @@ import {
   Send,
 } from 'lucide-react';
 import { COLLEGE_INFO } from '../data/collegeData';
-import { calculateAttendancePercentage, calculateGrade } from '../store/useErpStore';
+import { calculateAttendancePercentage, calculateGrade, ErpStore } from '../store/useErpStore';
 import { ApprovalRequest, ErpState, UserAccount } from '../types/erp';
 import { ErpShell, NavItem } from './ErpShell';
 
@@ -22,11 +22,8 @@ interface StudentPortalProps {
   state: ErpState;
   onLogout: () => void;
   onViewPublicSite: () => void;
-  onResetDemo: () => void;
-  onToggleAssignment: (assignmentId: string, studentId: string) => void;
-  onToggleJkcReg: (sessionId: string, studentId: string) => void;
-  onPayFee: (feeId: string) => string;
-  onSubmitRequest: (req: Omit<ApprovalRequest, 'id' | 'status' | 'createdAt'>) => void;
+  onChangePassword: () => void;
+  store: ErpStore;
 }
 
 export function StudentPortal({
@@ -34,11 +31,8 @@ export function StudentPortal({
   state,
   onLogout,
   onViewPublicSite,
-  onResetDemo,
-  onToggleAssignment,
-  onToggleJkcReg,
-  onPayFee,
-  onSubmitRequest,
+  onChangePassword,
+  store,
 }: StudentPortalProps) {
   const [activeTab, setActiveTab] = useState('overview');
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -47,13 +41,26 @@ export function StudentPortal({
   const [reqType, setReqType] = useState<ApprovalRequest['type']>('Leave Application');
   const [reqSubject, setReqSubject] = useState('');
   const [reqReason, setReqReason] = useState('');
-  const [reqFrom, setReqFrom] = useState('2026-12-26');
-  const [reqTo, setReqTo] = useState('2026-12-27');
+  const [reqFrom, setReqFrom] = useState(() => new Date().toLocaleDateString('en-CA'));
+  const [reqTo, setReqTo] = useState(() => new Date().toLocaleDateString('en-CA'));
 
   const flash = (msg: string) => {
     setFeedback(msg);
     setTimeout(() => setFeedback(null), 4000);
   };
+
+  const mySubjects = useMemo(
+    () => state.subjects.filter((s) => s.program === user.program && s.semester === user.semester),
+    [state.subjects, user.program, user.semester]
+  );
+  const myAssignments = useMemo(
+    () => state.assignments.filter((a) => mySubjects.some((s) => s.id === a.subjectId)),
+    [state.assignments, mySubjects]
+  );
+  const myTimetable = useMemo(
+    () => state.timetable.filter((t) => mySubjects.some((s) => s.id === t.subjectId)),
+    [state.timetable, mySubjects]
+  );
 
   const myAttendance = useMemo(
     () => state.attendance.filter((a) => a.studentId === user.id),
@@ -62,20 +69,20 @@ export function StudentPortal({
   const overallAtt = useMemo(() => calculateAttendancePercentage(myAttendance), [myAttendance]);
 
   const subjectAttendance = useMemo(() => {
-    return state.subjects.map((subj) => {
+    return mySubjects.map((subj) => {
       const records = myAttendance.filter((a) => a.subjectId === subj.id);
       return { subj, stats: calculateAttendancePercentage(records) };
     });
-  }, [state.subjects, myAttendance]);
+  }, [mySubjects, myAttendance]);
 
   const myMarks = useMemo(() => {
-    return state.subjects.map((subj) => {
+    return mySubjects.map((subj) => {
       const entry = state.marks.find((m) => m.subjectId === subj.id && m.studentId === user.id);
       const internalTotal = entry ? entry.mid1 + entry.mid2 + entry.assignment : 0;
       const grade = calculateGrade(internalTotal, 50);
       return { subj, entry, internalTotal, grade };
     });
-  }, [state.subjects, state.marks, user.id]);
+  }, [mySubjects, state.marks, user.id]);
 
   const sgpa = useMemo(() => {
     const scored = myMarks.filter((m) => m.entry);
@@ -94,14 +101,16 @@ export function StudentPortal({
     [myFees]
   );
 
+  const nextDue = myFees.filter((f) => f.status !== 'paid').map((f) => f.dueDate).sort()[0];
+
   const myRequests = useMemo(
     () => state.requests.filter((r) => r.applicantId === user.id),
     [state.requests, user.id]
   );
 
   const pendingAssignments = useMemo(
-    () => state.assignments.filter((a) => !a.submittedByIds.includes(user.id)),
-    [state.assignments, user.id]
+    () => myAssignments.filter((a) => !a.submittedByIds.includes(user.id)),
+    [myAssignments, user.id]
   );
 
   const myNotices = useMemo(
@@ -109,20 +118,17 @@ export function StudentPortal({
     [state.notices]
   );
 
-  const handleSubmitRequest = (e: FormEvent) => {
+  const handleSubmitRequest = async (e: FormEvent) => {
     e.preventDefault();
     if (!reqSubject.trim() || !reqReason.trim()) return;
-    onSubmitRequest({
+    const ok = await store.submitRequest({
       type: reqType,
-      applicantId: user.id,
-      applicantName: user.name,
-      applicantRole: 'student',
-      department: user.department,
       subject: reqSubject.trim(),
       reason: reqReason.trim(),
       fromDate: reqFrom,
       toDate: reqType === 'Leave Application' ? reqTo : undefined,
     });
+    if (!ok) return;
     setReqSubject('');
     setReqReason('');
     flash('Request submitted directly to the Principal’s approvals queue.');
@@ -151,7 +157,7 @@ export function StudentPortal({
       onSelectTab={setActiveTab}
       onLogout={onLogout}
       onViewPublicSite={onViewPublicSite}
-      onResetDemo={onResetDemo}
+      onChangePassword={onChangePassword}
       headerAction={
         feeBalance > 0 ? (
           <button
@@ -159,7 +165,7 @@ export function StudentPortal({
             onClick={() => setActiveTab('fees')}
             className="hidden sm:inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-[#1B365D] hover:bg-[#0F2342] rounded-md whitespace-nowrap shrink-0 cursor-pointer"
           >
-            Pay Fee (₹{feeBalance.toLocaleString('en-IN')})
+            Fees Due (₹{feeBalance.toLocaleString('en-IN')})
           </button>
         ) : undefined
       }
@@ -181,7 +187,7 @@ export function StudentPortal({
         <div className="space-y-8">
           <div>
             <p className="text-xs text-slate-500">
-              {user.program ?? user.department} · Semester {user.semester ?? 4} · Roll {user.code}
+              {user.program ?? user.department} · Semester {user.semester} · Roll {user.code}
             </p>
             <h2 className="mt-1 font-serif text-2xl sm:text-3xl font-semibold text-slate-900">
               Welcome back, {user.name}
@@ -215,7 +221,7 @@ export function StudentPortal({
                 {pendingAssignments.length}
               </div>
               <div className="mt-1 text-xs text-slate-500">
-                of {state.assignments.length} assigned tasks
+                of {myAssignments.length} assigned tasks
               </div>
             </div>
             <div className="bg-white border border-slate-200 rounded-lg p-5">
@@ -228,7 +234,7 @@ export function StudentPortal({
                 ₹{feeBalance.toLocaleString('en-IN')}
               </div>
               <div className="mt-1 text-xs text-slate-500">
-                {feeBalance > 0 ? 'Payment due before 10 Jan' : 'All dues cleared'}
+                {nextDue ? `Next due ${nextDue}` : 'All dues cleared'}
               </div>
             </div>
           </div>
@@ -418,7 +424,7 @@ export function StudentPortal({
                   {COLLEGE_INFO.name} (Autonomous)
                 </div>
                 <div className="text-xs text-slate-600 mt-0.5">
-                  Provisional Continuous Internal Assessment Statement · Semester {user.semester ?? 4}
+                  Provisional Continuous Internal Assessment Statement · Semester {user.semester}
                 </div>
               </div>
               <div className="text-xs sm:text-right text-slate-700 font-mono tabular-nums">
@@ -480,7 +486,7 @@ export function StudentPortal({
         <div className="space-y-6">
           <h2 className="font-serif text-2xl font-semibold text-slate-900">Course Assignments</h2>
           <div className="bg-white border border-slate-200 rounded-lg divide-y divide-slate-200">
-            {state.assignments.map((a) => {
+            {myAssignments.map((a) => {
               const subj = state.subjects.find((s) => s.id === a.subjectId);
               const submitted = a.submittedByIds.includes(user.id);
               return (
@@ -498,9 +504,8 @@ export function StudentPortal({
                   </div>
                   <button
                     type="button"
-                    onClick={() => {
-                      onToggleAssignment(a.id, user.id);
-                      flash(submitted ? 'Submission withdrawn.' : `Marked "${a.title}" as submitted.`);
+                    onClick={async () => {
+                      if (await store.toggleAssignmentSubmission(a.id, user.id, submitted)) flash(submitted ? 'Submission withdrawn.' : `Marked "${a.title}" as submitted.`);
                     }}
                     className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-md border shrink-0 cursor-pointer ${
                       submitted
@@ -540,15 +545,14 @@ export function StudentPortal({
                     </div>
                     <h3 className="mt-1 text-base font-semibold text-slate-900">{j.title}</h3>
                     <div className="mt-1 text-xs text-slate-600 tabular-nums">
-                      Trainer: {j.trainerName} · Venue: {j.venue} · Seats: {j.registeredIds.length} / {j.capacity}
+                      Trainer: {j.trainerName} · Venue: {j.venue} · Seats: {j.registeredCount} / {j.capacity}
                     </div>
                   </div>
                   <button
                     type="button"
                     disabled={j.completed}
-                    onClick={() => {
-                      onToggleJkcReg(j.id, user.id);
-                      flash(registered ? 'Cancelled registration.' : `Registered for "${j.title}".`);
+                    onClick={async () => {
+                      if (await store.toggleJkcRegistration(j.id, user.id, registered)) flash(registered ? 'Cancelled registration.' : `Registered for "${j.title}".`);
                     }}
                     className={`px-4 py-2 text-xs font-medium rounded-md border shrink-0 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
                       j.completed
@@ -573,7 +577,7 @@ export function StudentPortal({
           <h2 className="font-serif text-2xl font-semibold text-slate-900">Weekly Class Timetable</h2>
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {daysOrder.map((day) => {
-              const slots = state.timetable.filter((s) => s.day === day);
+              const slots = myTimetable.filter((s) => s.day === day);
               return (
                 <div key={day} className="bg-white border border-slate-200 rounded-lg p-5">
                   <h3 className="text-sm font-semibold text-[#1B365D] pb-2.5 border-b border-slate-100">
@@ -605,7 +609,7 @@ export function StudentPortal({
           <div>
             <h2 className="font-serif text-2xl font-semibold text-slate-900">Fee Ledger &amp; Receipts</h2>
             <p className="text-sm text-slate-600 mt-1">
-              Simulated payment checkout updates receipt status immediately in this prototype.
+              Pay at the college office. Your receipt appears here once the payment is recorded.
             </p>
           </div>
           <div className="bg-white border border-slate-200 rounded-lg overflow-x-auto">
@@ -633,21 +637,14 @@ export function StudentPortal({
                           Paid · <span className="font-mono">{f.receiptId}</span>
                         </span>
                       ) : (
-                        <span className="text-[#8B1E24] font-medium">Pending</span>
+                        <span className="text-[#8B1E24] font-medium">{f.status === 'partial' ? 'Part paid' : 'Pending'}</span>
                       )}
                     </td>
                     <td className="py-3.5 px-4 text-right">
                       {f.status !== 'paid' ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const receipt = onPayFee(f.id);
-                            flash(`Simulated payment successful! Receipt ID: ${receipt}`);
-                          }}
-                          className="px-3 py-1.5 text-xs font-medium text-white bg-[#1B365D] hover:bg-[#0F2342] rounded-md cursor-pointer"
-                        >
-                          Pay Now (Demo)
-                        </button>
+                        <span className="text-xs text-slate-600">
+                          ₹{(f.amount - f.paidAmount).toLocaleString('en-IN')} due at office
+                        </span>
                       ) : (
                         <span className="text-xs text-slate-400 font-mono">{f.paidOn}</span>
                       )}

@@ -1,20 +1,41 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# PRGC ERP
 
-# Run and deploy your AI Studio app
+College website and ERP for Pithapur Rajah's Government College (Autonomous), Kakinada, with separate workspaces for the principal, trainers and students.
 
-This contains everything you need to run your app locally.
+- **Site:** React + Vite, hosted on Vercel. Pushing to `main` deploys it.
+- **Data and logins:** Supabase. Access rules live in the database, so each person can only read and change what their role allows.
+- **Accounts:** created by the principal inside the app. `api/users.ts` runs on the server and is the only code that uses the Supabase secret key.
 
-View your app in AI Studio: https://ai.studio/apps/4776406a-0e27-466f-99cc-6fc9712a4c7b
+## Who can do what
 
-## Run Locally
+| Role | Can do |
+| --- | --- |
+| Principal | Create, reset and remove accounts, assign courses, bill fees and record payments, review requests, publish circulars |
+| Trainer | Attendance, marks and assignments for their assigned courses only, and their own JKC sessions |
+| Student | See their own records, submit assignments, register for JKC sessions, send requests |
+| Visitor | See the public website and public notices |
 
-**Prerequisites:**  Node.js
+## Work on it locally
 
+```
+npm install
+npm run dev:local   # whole app with a throwaway local database, http://127.0.0.1:3100
+npm test            # access-rule tests
+npm run lint        # type-check
+```
 
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+The local test login is in `tests/local-supabase.mjs`. It does not exist in the real system.
+
+## Set up a new database
+
+1. Run `supabase/migrations/20261223000000_erp_schema.sql` in the Supabase SQL editor.
+2. In Supabase, open **Authentication → Users → Add user** and create the principal's login.
+3. Give that login the principal role in the SQL editor:
+
+```sql
+insert into public.profiles (id, code, name, email, role, title, department, must_change_password)
+select id, 'PRGC-ADM-001', 'Principal name', email, 'principal', 'Principal', 'Administration', false
+from auth.users where email = 'principal@example.com';
+```
+
+The Supabase link in Vercel supplies all the settings the site needs. Never put the secret key in a variable starting with `NEXT_PUBLIC_` or `VITE_`, because those are sent to every visitor.

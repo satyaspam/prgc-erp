@@ -2,11 +2,41 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
-import {defineConfig} from 'vite';
+import {defineConfig, loadEnv, type Plugin} from 'vite';
 
-export default defineConfig(() => {
+// Vercel serves api/users.ts in production; this does the same for `npm run dev`.
+function localApi(mode: string): Plugin {
   return {
+    name: 'local-api',
+    apply: 'serve',
+    configureServer(server) {
+      Object.assign(process.env, loadEnv(mode, process.cwd(), 'SUPABASE_'));
+      server.middlewares.use('/api/users', async (req, res) => {
+        const chunks: Buffer[] = [];
+        for await (const chunk of req) chunks.push(chunk as Buffer);
+        const {POST} = await server.ssrLoadModule('/api/users.ts');
+        const reply: Response =
+          req.method === 'POST'
+            ? await POST(new Request('http://localhost/api/users', {
+                method: 'POST',
+                headers: {authorization: req.headers.authorization ?? ''},
+                body: Buffer.concat(chunks),
+              }))
+            : new Response(null, {status: 405});
+        res.statusCode = reply.status;
+        res.setHeader('content-type', 'application/json');
+        res.end(await reply.text());
+      });
+    },
+  };
+}
+
+export default defineConfig(({mode}) => {
+  return {
+    // Vercel's Supabase link provides the public URL and key under NEXT_PUBLIC_.
+    envPrefix: ['VITE_', 'NEXT_PUBLIC_'],
     plugins: [
+      localApi(mode),
       react(),
       tailwindcss(),
       // Copies src/assets into dist/ so root-relative URLs like

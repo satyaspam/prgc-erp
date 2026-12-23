@@ -609,7 +609,7 @@ export function PublicPortal({ notices, onOpenLogin }: PublicPortalProps) {
           <div className="pt-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-400">
             <div className="flex items-center gap-2">
               <BookOpen className="h-3.5 w-3.5" />
-              <span>© {new Date().getFullYear()} {COLLEGE_INFO.name}, Kakinada. Interactive ERP Prototype.</span>
+              <span>© {new Date().getFullYear()} {COLLEGE_INFO.name}, Kakinada.</span>
             </div>
             <span>Estd. {COLLEGE_INFO.established} · {COLLEGE_INFO.motto}</span>
           </div>
