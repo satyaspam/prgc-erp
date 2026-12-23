@@ -1,0 +1,6 @@
+{
+  "name": "Pithapur Rajah's Government College ERP",
+  "description": "Modern autonomous college website and role-based ERP portal for Pithapur Rajah's Government College (Autonomous), Kakinada — featuring Principal, Trainer, and Student logins.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
